@@ -22,8 +22,23 @@ from concurrent.futures import ProcessPoolExecutor as PoolExecutor
 PATTERN = re.compile(
     r'</?\w+((\s+\w+(\s*=\s*(?:\\"(.|\n)*?\\"|\'(.|\n)*?\'|[^\'">\s]+))?)+\s*|\s*)/?>',
     re.IGNORECASE)
-# DOI-Regex: http(s)://doi.org/... (incl. possible suffixes such as #, ?, etc.)
-DOI_PATTERN = re.compile(r'^https?:[a-z.-]*//doi\.org/', re.IGNORECASE)
+# DOI-Regex: http(s)://doi.org/..., http(s)://dx.doi.org/... and http(s)://www.doi.org/...
+# (incl. possible suffixes such as #, ?, etc.)
+DOI_PATTERN = re.compile(r'^https?://(?:dx\.|www\.)?doi\.org/', re.IGNORECASE)
+# Further persistent-identifier resolvers that are not requested at all, for the very
+# same reason as the DOI links above - see _checkURL()
+SKIP_PATTERNS = (DOI_PATTERN,
+                 re.compile(r'^https?://hdl\.handle\.net/', re.IGNORECASE))
+# Timeout in seconds for each single request
+TIMEOUT = 30
+
+def _isSkipped(url):
+    '''Check whether the URL must not be requested at all - see _checkURL()'''
+    return any(pattern.match(url) for pattern in SKIP_PATTERNS)
+
+def _isAccepted(rc):
+    '''Check for the HTTP codes that urlopen() reports as success, i.e. 2xx and 3xx'''
+    return rc is not None and 200 <= rc < 400
 
 def _getFileURLs(file_name):
     urls = []
@@ -55,16 +70,28 @@ def _getURLs(path):
     return urls
 
 def _checkURL(url):
+    # Persistent identifiers such as a DOI only redirect to the page of the publisher,
+    # which in turn rejects the automated access of this check (403, 429) or answers
+    # with e.g. "202 Accepted". None of these codes says anything about the validity of
+    # the reference, hence such links are skipped before any request is sent
+    # (per design, because of the persistency of the DOI).
+    if _isSkipped(url):
+        print('WARNING: Skip DOI-Link (per design, because of persistency): {0}'.format(url))
+        # None means "not checked", as opposed to a fake code of a checked URL
+        return (url, None)
     try:
-        rc = urllib2.urlopen(url).getcode()
+        rc = urllib2.urlopen(url, timeout=TIMEOUT).getcode()
         return (url, rc)
+    except urllib2.HTTPError as e:
+        # Request failed, try it once more with a user agent below
+        rc = e.code
     except:
-        if DOI_PATTERN.match(url):
-            print("WARNING: Skip DOI-Link (per design, because of persistency): {url}")
-            return (url, 200)
+        rc = 0
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 6.1; Win64; x64)'}
-        rc = urllib2.urlopen(urllib2.Request(url, None, headers), context=ssl._create_unverified_context()).getcode()
+        rc = urllib2.urlopen(urllib2.Request(url, None, headers),
+                             context=ssl._create_unverified_context(),
+                             timeout=TIMEOUT).getcode()
     except urllib2.HTTPError as e:
         rc = e.code
         if rc == 429:
@@ -90,11 +117,18 @@ def checkLinks(path):
         all_urls.update(url_list)
 
     errors = 0
+    skipped = 0
     with PoolExecutor(max_workers=8) as executor:
         for url, rc in executor.map(_checkURL, all_urls):
-            if rc != 200:
+            if rc is None:
+                # The URL was intentionally not requested, see _isSkipped()
+                skipped = skipped + 1
+                continue
+            if not _isAccepted(rc):
                 errors = errors + 1
                 # Only get first match for file name
                 file_name = next(file_name for file_name, url_list in urls.items() if url in url_list)
                 print('File "{0}": Error {1}for URL "{2}"'.format(file_name, '' if rc == 0 else str(rc) + ' ', url))
+    print('Checked {0} of {1} URL(s), {2} of them skipped by design.'.format(
+        len(all_urls) - skipped, len(all_urls), skipped))
     return errors
