@@ -22,6 +22,10 @@ jobs:
         run: pip install --user futures
       - name: Check links
         timeout-minutes: 3
+        env:
+          # Verify a DOI at the resolver of doi.org instead of only skipping it.
+          # Set to 'off' to get the previous behaviour of never requesting a DOI.
+          CHECK_DOI_LINKS: 'on'
         run: python ./.CI/check_html.py checkLinks ./
 
   clean_workflow_runs:
