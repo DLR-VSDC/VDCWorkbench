@@ -3,6 +3,7 @@
 
 '''
 Copyright (C) 2020-2025, Modelica Association and contributors
+Copyright (C) 2026, Modelica Association and contributors; Department of Vehicle System Dynamics and Control, DLR Institute of Vehicle Concepts
 All rights reserved.
 
 Check Modelica HTML documentation for link validity
