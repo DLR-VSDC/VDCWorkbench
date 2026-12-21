@@ -22,7 +22,6 @@ jobs:
       - name: Install python packages
         run: |
           pip install --disable-pip-version-check --user pytidylib
-          pip install --disable-pip-version-check --user futures
       - name: Build html tidy
         run: |
           git clone --branch 5.8.0 --depth=1 https://github.com/htacg/tidy-html5.git
